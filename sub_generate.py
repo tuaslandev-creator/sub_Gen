@@ -1,22 +1,67 @@
 import sys
 import os
+import argparse
+import ctranslate2
+import pysubs2
 import subprocess, json
 import time
 from faster_whisper import WhisperModel
 
+class Formatter(argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter):
+    pass
+
+MODELS = [
+"tiny",
+"tiny.en",
+"base",
+"base.en",
+"small",
+"small.en",
+"medium",
+"medium.en",
+"large-v1",
+"large-v2",
+"large-v3",
+"large-v3-turbo",
+"distil-large-v2",
+"distil-large-v3",
+"distil-medium.en",
+"distil-small.en"
+]
+
+CPU_COMPUTE_TYPES =[
+"float32",
+"int8",
+"int8_float32",
+"int16"
+]
+
+GPU_COMPUTE_TYPES =[
+"float16",
+"int8_float16",
+"int8_float32",
+"bfloat16",
+"float32",
+"int16"
+]
+
 duration_list = {}
 total_duration = 0
 bar_size = 10
+worked_duration = 0
 
-def main():
+def main():    
     global total_duration
     global duration_list
-    model_size = "large-v3-turbo"
-    model = WhisperModel(model_size, device="cpu", compute_type="int8", cpu_threads=6)
+    parse, args = parse_args()
+    security_check(parse, args)
 
-    target_dir = input("What's the target directories? \nUsage: dir1, dir2, ...\n").split(",")
+    
+    model_source = args.model_path if args.model_path else args.model
+    model = WhisperModel(model_source, device=args.device, compute_type=args.compute_type,
+                        cpu_threads=args.cpu_threads, device_index=args.gpu_index)
 
-    for dir in target_dir:
+    for dir in args.files:
         dir = dir.strip().strip("\"")
         if os.path.isdir(dir):
             for root, _, files in os.walk(dir):
@@ -29,15 +74,13 @@ def main():
                         total_duration += temp_dur
                         duration_list[full_path] = temp_dur
         elif os.path.isfile(dir):
-            title, ext = os.path.splitext(file)
+            root, ext = os.path.splitext(dir)
             if is_ext_legit(ext):
                 temp_dur = get_duration_ms(dir)
                 total_duration += temp_dur
-                duration_list[full_path] = temp_dur
-
-                        
-    for dir in target_dir:
-        dir = dir.strip().strip("\"")
+                duration_list[dir] = temp_dur
+                    
+    for dir in args.files:
         if os.path.isdir(dir):
             # root = path to file, file = title of the file with ext
             for root, _, files in os.walk(dir):
@@ -46,37 +89,40 @@ def main():
                     title, ext = os.path.splitext(file)
                     #check if we want to work on the file
                     if is_ext_legit(ext):
-                        iterate(model, root, file, title)
+                        iterate(model, root, file, title, args)
         elif os.path.isfile(dir):
             root, file = os.path.split(dir)
             title, ext = os.path.splitext(file)
             if is_ext_legit(ext):
-                iterate(model, root, file, title)
+                iterate(model, root, file, title, args)
         else:
-            style()
-            print(f"{dir}1 was not found.")
+            log(args.quiet, style())
+            log(args.quiet, f"{dir} was not found.")
 
 
-def iterate(model, root, file, title):
+def iterate(model, root, file, title, args):
     global total_duration
     global duration_list
+    global worked_duration
     full_path = os.path.join(root, file)
-    worked_duration = 0
     #create generator with the whole path + file name + extension
-    segments, info = model.transcribe(full_path, beam_size=5, vad_filter=True)
+    segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.vad_filter, task=args.task)
     #create subtitle title with language code
-    subtitle_title = os.path.join(root, title + "." + info.language + ".srt")
+    language_code = "en" if args.task == "translate" else info.language
+    subtitle_title = os.path.join(root, title + "." + language_code + "." + args.subtitle_format)
     #create temporary file with file path and title withot ext
-    temp_path = os.path.join(root, title + ".srt.tmp")
+    temp_path = os.path.join(root, title + ".subGen.tmp")
     #if subtitle we are going to create doesnt already exist
     if not os.path.exists(subtitle_title):        
-        style()
-        print(f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f}")
+        log(args.quiet, style())
+        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f}")
         if os.path.exists(temp_path):
             os.remove(temp_path)
         with open(temp_path, "w", encoding="utf-8") as f:
             time_start = time.time()
             counter = 1  
+            item_bar = 0
+            list_bar = 0
             try:
                 for segment in segments:
                     segment_start_counter = segment.start * 1000
@@ -84,18 +130,23 @@ def iterate(model, root, file, title):
                     end = format_time(segment.end)
                     item_bar = int((segment_start_counter / duration_list[full_path]) * bar_size)
                     list_bar = int(((segment_start_counter + worked_duration) / total_duration) * bar_size)
-                    print(f"{counter:-5d} segments extracted. {(counter / (time.time() - time_start)):.02f} s/s. Item bar: [{"#" * item_bar}{"-" * (bar_size - item_bar)}] List bar: [{"#" * list_bar}{"-" * (bar_size - list_bar)}]", end="\r", flush=True)
+                    log(args.quiet, f"{counter:-5d} segments extracted. {(counter / (time.time() - time_start)):.02f} s/s. Item bar: [{"#" * item_bar}{"-" * (bar_size - item_bar)}] List bar: [{"#" * list_bar}{"-" * (bar_size - list_bar)}]", end="\r", flush=True)
                     #write the srt file
                     f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
                     counter += 1
             finally:
-                print()
-        print(f"Created {subtitle_title}.")
+                log(args.quiet, f"{counter:-5d} segments extracted. {(counter / (time.time() - time_start)):.02f} s/s. Item bar: [{"#" * item_bar}] List bar: [{"#" * list_bar}{"-" * (bar_size - list_bar)}]", end="\r", flush=True)
+                log(args.quiet, "")
+        log(args.quiet, f"Created {subtitle_title}.")
         worked_duration += duration_list[full_path]
-        os.rename(temp_path, subtitle_title)
+        subs = pysubs2.load(temp_path, format_="srt")
+        subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
+        os.remove(temp_path)
+
+    
     else:
-        style()
-        print(f"{subtitle_title} already exists.")
+        log(args.quiet, style())
+        log(args.quiet, f"{subtitle_title} already exists.")
 
 
 def format_time(time):
@@ -118,10 +169,10 @@ def is_ext_legit(ext):
     else:
         return False
     
+
 def style():
-    print("\n\n")
-    print("/\\" * os.get_terminal_size().columns)
-    print("\n\n")
+    return(f"\n\n{'/\\' * os.get_terminal_size().columns}\n\n")
+
 
 def get_duration_ms(full_path):
     result = subprocess.run(
@@ -130,14 +181,67 @@ def get_duration_ms(full_path):
             "-v", "quiet",
             "-print_format",
             "json", "-show_format",
-            full_path
+            f"{full_path}"
         ],
         capture_output=True,
         text=True,
         encoding="utf-8"
     )
-    data = json.loads(result.stdout)
-    duration_s = float(data["format"]["duration"])
-    return int(duration_s * 1000)
+    try:
+        data = json.loads(result.stdout)
+        duration_s = float(data["format"]["duration"])
+        return int(duration_s * 1000)
+    except KeyError:
+        print(f"Cannot read file {full_path}.")
+        return 0
+
+def log(quiet, text, **kwargs):
+    if not quiet:
+        print(text, **kwargs)
+
+
+def security_check(parse, args):
+    if args.device == "auto":
+        args.device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
+
+    if args.compute_type == "auto":
+        args.compute_type = "float16" if args.device == "cuda" else "int8"
+
+    valid = GPU_COMPUTE_TYPES if args.device == "cuda" else CPU_COMPUTE_TYPES
+    if args.compute_type not in valid:
+        parse.error(f"device and compute type must be compatible. see compatibility options, CPU={CPU_COMPUTE_TYPES}, GPU={GPU_COMPUTE_TYPES}")
+
+    if args.cpu_threads < 1:
+        parse.error(f"--cpu-threads must be between 1 and {os.cpu_count()}, got {args.cpu_threads}")
+    
+    if args.beam_size < 1:
+        parse.error("beam size must be larger than 0")
+
+    if not isinstance(args.gpu_index, (int, list)):
+        parse.error("gpu index can only be either a number \"0\" or a list \"[0, 1]\"")
+
+
+def parse_args():
+    parse = argparse.ArgumentParser(
+        description="sub-Gen",
+        formatter_class=Formatter,
+        usage=f"sub-Gen [file/dir paths] [options]",
+        epilog=f"available models:\n{MODELS}\n\n\ndevice/computing type compatibility:\nCPU={CPU_COMPUTE_TYPES}\nGPU={GPU_COMPUTE_TYPES}"
+    )
+    parse.add_argument("files", nargs="+", help="directories or files to process")
+    parse.add_argument("--quiet", "-q", action="store_true", help="to print progress on terminal or not")
+    parse.add_argument("--model", "-m", choices=MODELS, default="large-v3-turbo",metavar="MODEL" ,help=f"the model to use")
+    parse.add_argument("--task", "-t", choices=["transcribe", "translate"], default="transcribe", help="task to proceed")
+    parse.add_argument("--device", "-d", choices=["cpu", "cuda"], default="auto", help="device to run the model on")
+    parse.add_argument("--compute-type", "-e", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Cmpute Type", help="the compute type for model to use")
+    parse.add_argument("--cpu-threads", "-c", type=int, default=4, help="amount of threads for cpu to use")
+    parse.add_argument("--gpu-index", "-g", default=0, help="index of gpus to use")
+    parse.add_argument("--vad-filter", "-v", action="store_true", help="activates voice activity detection feature")
+    parse.add_argument("--model-path","-p" ,default=None, help="the path to the model (it will overwrite name if both are present)")
+    parse.add_argument("--beam-size", "-b", type=int ,default=5, help="beam size")
+    parse.add_argument("--subtitle-format", "-s", type=str, default="srt", choices=["srt", "ass", "ssa", "vtt"], help="subtitle format to be translated")
+
+
+    return parse, parse.parse_args()  
 
 main()
