@@ -47,7 +47,6 @@ GPU_COMPUTE_TYPES =[
 
 duration_list = {}
 total_duration = 0
-bar_size = 10
 worked_duration = 0
 
 def main():    
@@ -69,7 +68,6 @@ def main():
                     _, ext = os.path.splitext(file)
                     if is_ext_legit(ext):   
                         full_path = os.path.join(root, file)
-                        print(full_path)
                         temp_dur = get_duration_ms(full_path)
                         total_duration += temp_dur
                         duration_list[full_path] = temp_dur
@@ -123,20 +121,26 @@ def iterate(model, root, file, title, args):
             counter = 1  
             item_bar = 0
             list_bar = 0
+            print("\n\n\n\n\n")
             try:
                 for segment in segments:
+                    bar_size = int(os.get_terminal_size().columns / 3)
                     segment_start_counter = segment.start * 1000
                     start = format_time(segment.start)
                     end = format_time(segment.end)
                     item_bar = int((segment_start_counter / duration_list[full_path]) * bar_size)
                     list_bar = int(((segment_start_counter + worked_duration) / total_duration) * bar_size)
-                    log(args.quiet, f"{counter:-5d} segments extracted. {(counter / (time.time() - time_start)):.02f} s/s. Item bar: [{"#" * item_bar}{"-" * (bar_size - item_bar)}] List bar: [{"#" * list_bar}{"-" * (bar_size - list_bar)}]", end="\r", flush=True)
+                    item_prc = (segment_start_counter / duration_list[full_path] * 100)
+                    list_prc = ((segment_start_counter + worked_duration) / total_duration * 100)
+                    log(args.quiet, f"\033[5A\r{counter} segments extracted.\n{(counter / (time.time() - time_start)):.02f} segments per second.\nETA: {f'{format_time((1 - segment_start_counter / duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / duration_list[full_path])))}s' if segment_start_counter > 0 else '...'}\nItem: [{"#" * item_bar}{"-" * (bar_size - item_bar)}] {item_prc:.2f}%\nList: [{"#" * list_bar}{"-" * (bar_size - list_bar)}] {list_prc:.2f}%")
                     #write the srt file
                     f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
                     counter += 1
-            finally:
-                log(args.quiet, f"{counter:-5d} segments extracted. {(counter / (time.time() - time_start)):.02f} s/s. Item bar: [{"#" * item_bar}] List bar: [{"#" * list_bar}{"-" * (bar_size - list_bar)}]", end="\r", flush=True)
-                log(args.quiet, "")
+            except:
+                print("\n\naaaaaaaaa")
+            else:
+                log(args.quiet, f"\033[5A\r{counter} segments extracted.\n{(counter / (time.time() - time_start)):.02f} segments per second.\nETA:00:00:00.000\nItem bar: [{"#" * int(os.get_terminal_size().columns / 3)}\nList bar: [{"#" * list_bar}{"-" * (int(os.get_terminal_size().columns / 3) - list_bar)}]")
+
         log(args.quiet, f"Created {subtitle_title}.")
         worked_duration += duration_list[full_path]
         subs = pysubs2.load(temp_path, format_="srt")
@@ -194,6 +198,7 @@ def get_duration_ms(full_path):
     except KeyError:
         print(f"Cannot read file {full_path}.")
         return 0
+
 
 def log(quiet, text, **kwargs):
     if not quiet:
