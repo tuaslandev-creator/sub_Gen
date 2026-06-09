@@ -60,23 +60,24 @@ def main():
     model = WhisperModel(model_source, device=args.device, compute_type=args.compute_type,
                         cpu_threads=args.cpu_threads, device_index=args.gpu_index)
 
-    for dir in args.files:
-        dir = dir.strip().strip("\"")
-        if os.path.isdir(dir):
-            for root, _, files in os.walk(dir):
-                for file in files:
-                    _, ext = os.path.splitext(file)
-                    if is_ext_legit(ext):   
-                        full_path = os.path.join(root, file)
-                        temp_dur = get_duration_ms(full_path)
-                        total_duration += temp_dur
-                        duration_list[full_path] = temp_dur
-        elif os.path.isfile(dir):
-            root, ext = os.path.splitext(dir)
-            if is_ext_legit(ext):
-                temp_dur = get_duration_ms(dir)
-                total_duration += temp_dur
-                duration_list[dir] = temp_dur
+    if not args.quiet:
+        for dir in args.files:
+            dir = dir.strip().strip("\"")
+            if os.path.isdir(dir):
+                for root, _, files in os.walk(dir):
+                    for file in files:
+                        _, ext = os.path.splitext(file)
+                        if is_ext_legit(ext):   
+                            full_path = os.path.join(root, file)
+                            temp_dur = get_duration_ms(full_path)
+                            total_duration += temp_dur
+                            duration_list[full_path] = temp_dur
+            elif os.path.isfile(dir):
+                root, ext = os.path.splitext(dir)
+                if is_ext_legit(ext):
+                    temp_dur = get_duration_ms(dir)
+                    total_duration += temp_dur
+                    duration_list[dir] = temp_dur
                     
     for dir in args.files:
         if os.path.isdir(dir):
@@ -113,7 +114,7 @@ def iterate(model, root, file, title, args):
     #if subtitle we are going to create doesnt already exist
     if not os.path.exists(subtitle_title):        
         log(args.quiet, style())
-        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f} end=\n")
+        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f}")
         if os.path.exists(temp_path):
             os.remove(temp_path)
         with open(temp_path, "w", encoding="utf-8") as f:
@@ -121,13 +122,15 @@ def iterate(model, root, file, title, args):
             counter = 1  
             item_bar = 0
             list_bar = 0
-            print("\n" * 5, end="", flush=True)
-            try:
-                for segment in segments:
-                    bar_size = int(os.get_terminal_size().columns / 3)
-                    segment_start_counter = segment.start * 1000
-                    start = format_time(segment.start)
-                    end = format_time(segment.end)
+            if not args.quiet:
+                print("\n" * 5, end="", flush=True)
+        
+            for segment in segments:
+                start = format_time(segment.start)
+                end = format_time(segment.end)
+                if not args.quiet:
+                    bar_size = int(os.get_terminal_size().columns / 3) if sys.stdout.isatty() else (80, 24)
+                    segment_start_counter = segment.start * 1000    
                     item_bar = int((segment_start_counter / duration_list[full_path]) * bar_size)
                     list_bar = int(((segment_start_counter + worked_duration) / total_duration) * bar_size)
                     item_prc = (segment_start_counter / duration_list[full_path] * 100)
@@ -136,32 +139,28 @@ def iterate(model, root, file, title, args):
                     #print bars
                     eta = f"{format_time((1 - segment_start_counter / duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / duration_list[full_path])))}" if segment_start_counter > 0 else "..."
 
-                    log(args.quiet, f"\033[5A\r\033[K{counter} segments extracted.", end="\n", flush=True)
-                    log(args.quiet, f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", end="\n", flush=True)
-                    log(args.quiet, f"\033[KETA: {eta}", end="\n", flush=True)
-                    log(args.quiet, f"\033[KItem: [{'#' * item_bar}{'-' * (bar_size - item_bar)}] {item_prc:.2f}%", end="\n", flush=True)
-                    log(args.quiet, f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="", flush=True)
+                    print(f"\033[5A\r\033[K{counter} segments extracted.", end="\n", flush=True)
+                    print(f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", end="\n", flush=True)
+                    print(f"\033[KETA: {eta}", end="\n", flush=True)
+                    print(f"\033[KItem: [{'#' * item_bar}{'-' * (bar_size - item_bar)}] {item_prc:.2f}%", end="\n", flush=True)
+                    print(f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="\n", flush=True)
 
 
-                    #write the srt file
-                    f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
-                    counter += 1
-            except:
-                print("\n\naaaaaaaaa")
-            else:
-                log(args.quiet, f"\033[5A\033[K{counter} segments extracted.", flush=True)
-                log(args.quiet, f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", flush=True)
-                log(args.quiet, f"\033[KETA: 00:00:00.000", flush=True)
-                log(args.quiet, f"\033[KItem: [{'#' * bar_size}] 100.00%", flush=True)
-                log(args.quiet, f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="", flush=True)
+                #write the srt file
+                f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
+                counter += 1
+        
+        if not args.quiet:
+            worked_duration += duration_list[full_path]
+        subs = pysubs2.load(temp_path, format_="srt")
+        print(f"{full_path} completed.")
+        subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
+        log(args.quiet, f"Created {subtitle_title}.")
+        try:
+            os.remove(temp_path)
+        except :
+            print("error")            
 
-                log(args.quiet, f"Created {subtitle_title}.")
-                worked_duration += duration_list[full_path]
-                subs = pysubs2.load(temp_path, format_="srt")
-                subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
-                os.remove(temp_path)
-
-    
     else:
         log(args.quiet, style())
         log(args.quiet, f"{subtitle_title} already exists.")
@@ -189,29 +188,32 @@ def is_ext_legit(ext):
     
 
 def style():
-    return(f"\n\n{'/\\' * os.get_terminal_size().columns}\n\n")
+    return(f"\n\n{'/\\' * os.get_terminal_size().columns if sys.stdout.isatty() else 80}\n\n")
 
 
 def get_duration_ms(full_path):
-    result = subprocess.run(
-        [
-            "C:\\yt-dlp\\ffprobe.exe",
-            "-v", "quiet",
-            "-print_format",
-            "json", "-show_format",
-            f"{full_path}"
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8"
-    )
     try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "quiet",
+                "-print_format",
+                "json", "-show_format",
+                f"{full_path}"
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8"
+        )
         data = json.loads(result.stdout)
         duration_s = float(data["format"]["duration"])
         return int(duration_s * 1000)
     except KeyError:
         print(f"Cannot read file {full_path}.")
         return 0
+    except FileNotFoundError:
+        print("ffprobe couldnt be found, you can avoid this error by running in quiet")
+        sys.exit()
 
 
 def log(quiet, text, **kwargs):
