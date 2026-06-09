@@ -113,7 +113,7 @@ def iterate(model, root, file, title, args):
     #if subtitle we are going to create doesnt already exist
     if not os.path.exists(subtitle_title):        
         log(args.quiet, style())
-        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f}")
+        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f} end=\n")
         if os.path.exists(temp_path):
             os.remove(temp_path)
         with open(temp_path, "w", encoding="utf-8") as f:
@@ -121,7 +121,7 @@ def iterate(model, root, file, title, args):
             counter = 1  
             item_bar = 0
             list_bar = 0
-            print("\n\n\n\n\n")
+            print("\n" * 5, end="", flush=True)
             try:
                 for segment in segments:
                     bar_size = int(os.get_terminal_size().columns / 3)
@@ -132,20 +132,34 @@ def iterate(model, root, file, title, args):
                     list_bar = int(((segment_start_counter + worked_duration) / total_duration) * bar_size)
                     item_prc = (segment_start_counter / duration_list[full_path] * 100)
                     list_prc = ((segment_start_counter + worked_duration) / total_duration * 100)
-                    log(args.quiet, f"\033[5A\r{counter} segments extracted.\n{(counter / (time.time() - time_start)):.02f} segments per second.\nETA: {f'{format_time((1 - segment_start_counter / duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / duration_list[full_path])))}s' if segment_start_counter > 0 else '...'}\nItem: [{"#" * item_bar}{"-" * (bar_size - item_bar)}] {item_prc:.2f}%\nList: [{"#" * list_bar}{"-" * (bar_size - list_bar)}] {list_prc:.2f}%")
+                    
+                    #print bars
+                    eta = f"{format_time((1 - segment_start_counter / duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / duration_list[full_path])))}" if segment_start_counter > 0 else "..."
+
+                    log(args.quiet, f"\033[5A\r\033[K{counter} segments extracted.", end="\n", flush=True)
+                    log(args.quiet, f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", end="\n", flush=True)
+                    log(args.quiet, f"\033[KETA: {eta}", end="\n", flush=True)
+                    log(args.quiet, f"\033[KItem: [{'#' * item_bar}{'-' * (bar_size - item_bar)}] {item_prc:.2f}%", end="\n", flush=True)
+                    log(args.quiet, f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="", flush=True)
+
+
                     #write the srt file
                     f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
                     counter += 1
             except:
                 print("\n\naaaaaaaaa")
             else:
-                log(args.quiet, f"\033[5A\r{counter} segments extracted.\n{(counter / (time.time() - time_start)):.02f} segments per second.\nETA:00:00:00.000\nItem bar: [{"#" * int(os.get_terminal_size().columns / 3)}\nList bar: [{"#" * list_bar}{"-" * (int(os.get_terminal_size().columns / 3) - list_bar)}]")
+                log(args.quiet, f"\033[5A\033[K{counter} segments extracted.", flush=True)
+                log(args.quiet, f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", flush=True)
+                log(args.quiet, f"\033[KETA: 00:00:00.000", flush=True)
+                log(args.quiet, f"\033[KItem: [{'#' * bar_size}] 100.00%", flush=True)
+                log(args.quiet, f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="", flush=True)
 
-        log(args.quiet, f"Created {subtitle_title}.")
-        worked_duration += duration_list[full_path]
-        subs = pysubs2.load(temp_path, format_="srt")
-        subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
-        os.remove(temp_path)
+                log(args.quiet, f"Created {subtitle_title}.")
+                worked_duration += duration_list[full_path]
+                subs = pysubs2.load(temp_path, format_="srt")
+                subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
+                os.remove(temp_path)
 
     
     else:
@@ -238,7 +252,7 @@ def parse_args():
     parse.add_argument("--model", "-m", choices=MODELS, default="large-v3-turbo",metavar="MODEL" ,help=f"the model to use")
     parse.add_argument("--task", "-t", choices=["transcribe", "translate"], default="transcribe", help="task to proceed")
     parse.add_argument("--device", "-d", choices=["cpu", "cuda"], default="auto", help="device to run the model on")
-    parse.add_argument("--compute-type", "-e", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Cmpute Type", help="the compute type for model to use")
+    parse.add_argument("--compute-type", "-ct", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Cmpute Type", help="the compute type for model to use")
     parse.add_argument("--cpu-threads", "-c", type=int, default=4, help="amount of threads for cpu to use")
     parse.add_argument("--gpu-index", "-g", default=0, help="index of gpus to use")
     parse.add_argument("--vad-filter", "-v", action="store_true", help="activates voice activity detection feature")
