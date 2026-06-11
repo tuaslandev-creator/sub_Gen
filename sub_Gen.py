@@ -6,6 +6,8 @@ import pysubs2
 import subprocess, json
 import time
 from faster_whisper import WhisperModel
+from deepmultilingualpunctuation import PunctuationModel
+
 
 class Formatter(argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter):
     pass
@@ -53,12 +55,13 @@ def main():
     global total_duration
     global duration_list
     parse, args = parse_args()
-    security_check(parse, args)
+    validate(parse, args)
 
     
     model_source = args.model_path if args.model_path else args.model
     model = WhisperModel(model_source, device=args.device, compute_type=args.compute_type,
                         cpu_threads=args.cpu_threads, device_index=args.gpu_index)
+    punctuation = PunctuationModel()
 
     if not args.quiet:
         for dir in args.files:
@@ -88,24 +91,24 @@ def main():
                     title, ext = os.path.splitext(file)
                     #check if we want to work on the file
                     if is_ext_legit(ext):
-                        iterate(model, root, file, title, args)
+                        iterate(model, root, file, title, args, punctuation)
         elif os.path.isfile(dir):
             root, file = os.path.split(dir)
             title, ext = os.path.splitext(file)
             if is_ext_legit(ext):
-                iterate(model, root, file, title, args)
+                iterate(model, root, file, title, args, punctuation)
         else:
             log(args.quiet, style())
             log(args.quiet, f"{dir} was not found.")
 
 
-def iterate(model, root, file, title, args):
+def iterate(model, root, file, title, args, punctuation):
     global total_duration
     global duration_list
     global worked_duration
     full_path = os.path.join(root, file)
     #create generator with the whole path + file name + extension
-    segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.vad_filter, task=args.task)
+    segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.no_vad, task=args.task)
     #create subtitle title with language code
     language_code = "en" if args.task == "translate" else info.language
     subtitle_title = os.path.join(root, title + "." + language_code + "." + args.subtitle_format)
@@ -147,6 +150,8 @@ def iterate(model, root, file, title, args):
 
 
                 #write the srt file
+                if segment.text.strip()[-1] not in (".", ",", "!", "?"):
+                    segment.text = punctuation.restore_punctuation(segment.text)
                 f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
                 counter += 1
         
@@ -224,7 +229,7 @@ def log(quiet, text, **kwargs):
         print(text, **kwargs)
 
 
-def security_check(parse, args):
+def validate(parse, args):
     if args.device == "auto":
         args.device = "cuda" if ctranslate2.get_cuda_device_count() > 0 else "cpu"
 
