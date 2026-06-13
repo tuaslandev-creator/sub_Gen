@@ -1,16 +1,42 @@
-import sys
-import os
-import argparse
-import ctranslate2
-import pysubs2
+import sys, os, argparse, ctranslate2, pysubs2, time
 import subprocess, json
-import time
 from faster_whisper import WhisperModel
 from deepmultilingualpunctuation import PunctuationModel
 
-
 class Formatter(argparse.RawDescriptionHelpFormatter, argparse.ArgumentDefaultsHelpFormatter):
     pass
+
+
+class Duration():
+    def __init__(self):
+        self._duration_list = {}
+        self._total_duration = 0
+        self._worked_duration = 0
+    
+
+    @property
+    def total_duration(self):
+        return self._total_duration
+    
+
+    @property
+    def worked_duration(self):
+        return self._worked_duration
+        
+
+    @property
+    def duration_list(self):
+        return self._duration_list
+    
+
+    def add_entry(self, path, duration):
+        self.duration_list[path] = duration
+        self._total_duration += duration
+
+
+    def add_worked(self, path):
+        self._worked_duration += self.duration_list[path]
+    
 
 MODELS = [
 "tiny",
@@ -47,13 +73,9 @@ GPU_COMPUTE_TYPES =[
 "int16"
 ]
 
-duration_list = {}
-total_duration = 0
-worked_duration = 0
 
 def main():    
-    global total_duration
-    global duration_list
+    d = Duration()
     parse, args = parse_args()
     validate(parse, args)
 
@@ -73,14 +95,12 @@ def main():
                         if is_ext_legit(ext):   
                             full_path = os.path.join(root, file)
                             temp_dur = get_duration_ms(full_path)
-                            total_duration += temp_dur
-                            duration_list[full_path] = temp_dur
+                            d.add_entry(full_path, temp_dur)
             elif os.path.isfile(dir):
                 root, ext = os.path.splitext(dir)
                 if is_ext_legit(ext):
                     temp_dur = get_duration_ms(dir)
-                    total_duration += temp_dur
-                    duration_list[dir] = temp_dur
+                    d.add_entry(dir, temp_dur)
                     
     for dir in args.files:
         if os.path.isdir(dir):
@@ -91,21 +111,18 @@ def main():
                     title, ext = os.path.splitext(file)
                     #check if we want to work on the file
                     if is_ext_legit(ext):
-                        iterate(model, root, file, title, args, punctuation)
+                        iterate(model, root, file, title, args, punctuation, d)
         elif os.path.isfile(dir):
             root, file = os.path.split(dir)
             title, ext = os.path.splitext(file)
             if is_ext_legit(ext):
-                iterate(model, root, file, title, args, punctuation)
+                iterate(model, root, file, title, args, punctuation, d)
         else:
             log(args.quiet, style())
             log(args.quiet, f"{dir} was not found.")
 
 
-def iterate(model, root, file, title, args, punctuation):
-    global total_duration
-    global duration_list
-    global worked_duration
+def iterate(model, root, file, title, args, punctuation, d):
     full_path = os.path.join(root, file)
     #create generator with the whole path + file name + extension
     segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.no_vad, task=args.task)
@@ -134,13 +151,13 @@ def iterate(model, root, file, title, args, punctuation):
                 if not args.quiet:
                     bar_size = int(os.get_terminal_size().columns / 3) if sys.stdout.isatty() else 80
                     segment_start_counter = segment.start * 1000    
-                    item_bar = int((segment_start_counter / duration_list[full_path]) * bar_size)
-                    list_bar = int(((segment_start_counter + worked_duration) / total_duration) * bar_size)
-                    item_prc = (segment_start_counter / duration_list[full_path] * 100)
-                    list_prc = ((segment_start_counter + worked_duration) / total_duration * 100)
+                    item_bar = int((segment_start_counter / d.duration_list[full_path]) * bar_size)
+                    list_bar = int(((segment_start_counter + d.worked_duration) / d.total_duration) * bar_size)
+                    item_prc = (segment_start_counter / d.duration_list[full_path] * 100)
+                    list_prc = ((segment_start_counter + d.worked_duration) / d.total_duration * 100)
                     
                     #print bars
-                    eta = f"{format_time((1 - segment_start_counter / duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / duration_list[full_path])))}" if segment_start_counter > 0 else "..."
+                    eta = f"{format_time((1 - segment_start_counter / d.duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / d.duration_list[full_path])))}" if segment_start_counter > 0 else "..."
 
                     print(f"\033[5A\r\033[K{counter} segments extracted.", end="\n", flush=True)
                     print(f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", end="\n", flush=True)
@@ -156,7 +173,7 @@ def iterate(model, root, file, title, args, punctuation):
                 counter += 1
         
         if not args.quiet:
-            worked_duration += duration_list[full_path]
+            d.add_worked(full_path)
         subs = pysubs2.load(temp_path, format_="srt")
         print(f"{full_path} completed.")
         subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
