@@ -1,4 +1,4 @@
-import sys, os, argparse, ctranslate2, pysubs2, time
+import sys, os, glob, argparse, ctranslate2, pysubs2, time
 import subprocess, json
 from faster_whisper import WhisperModel
 from deepmultilingualpunctuation import PunctuationModel
@@ -78,13 +78,15 @@ def main():
     d = Duration()
     parse, args = parse_args()
     validate(parse, args)
+    list_time_start = time.time()
 
     
     model_source = args.model_path if args.model_path else args.model
     model = WhisperModel(model_source, device=args.device, compute_type=args.compute_type,
                         cpu_threads=args.cpu_threads, device_index=args.gpu_index)
-    punctuation = PunctuationModel()
+    punctuation = PunctuationModel() if args.extra_punctuation else None
 
+    #collect length info for the progression bars
     if not args.quiet:
         for dir in args.files:
             dir = dir.strip().strip("\"")
@@ -104,37 +106,41 @@ def main():
                     
     for dir in args.files:
         if os.path.isdir(dir):
-            # root = path to file, file = title of the file with ext
+            # root = path to file, file = title of the file with extension
+            #iterate over the directory to find all the video files
             for root, _, files in os.walk(dir):
                 for file in files:
                     #name and extension seperation
                     title, ext = os.path.splitext(file)
-                    #check if we want to work on the file
+                    #check if the file is a video file
                     if is_ext_legit(ext):
-                        iterate(model, root, file, title, args, punctuation, d)
+                        iterate(model, root, file, title, args, punctuation, d, list_time_start)
         elif os.path.isfile(dir):
             root, file = os.path.split(dir)
             title, ext = os.path.splitext(file)
             if is_ext_legit(ext):
-                iterate(model, root, file, title, args, punctuation, d)
+                iterate(model, root, file, title, args, punctuation, d, list_time_start)
         else:
             log(args.quiet, style())
             log(args.quiet, f"{dir} was not found.")
 
 
-def iterate(model, root, file, title, args, punctuation, d):
+def iterate(model, root, file, title, args, punctuation, d, list_time_start):
     full_path = os.path.join(root, file)
-    #create generator with the whole path + file name + extension
-    segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.no_vad, task=args.task)
-    #create subtitle title with language code
-    language_code = "en" if args.task == "translate" else info.language
-    subtitle_title = os.path.join(root, title + "." + language_code + "." + args.subtitle_format)
-    #create temporary file with file path and title withot ext
-    temp_path = os.path.join(root, title + ".subGen.tmp")
-    #if subtitle we are going to create doesnt already exist
-    if not os.path.exists(subtitle_title):        
+    
+    if not(bool(glob.glob(os.path.join(root, title + ".*.subGen." + args.task + "." + args.subtitle_format)))):
+        file_time_start = time.time()
+        #create generator with the whole path + file name + extension
+        segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.no_vad, task=args.task, word_timestamps=True)
+        #create subtitle title with language code
+        language_code = "en" if args.task == "translate" else info.language
+        subtitle_title = os.path.join(root, title + "." + language_code + ".subGen." + args.task + "." + args.subtitle_format)
+        #create temporary file with file path and title withot ext
+        temp_path = os.path.join(subtitle_title + ".tmp")
+        #if subtitle we are going to create doesnt already exist
+            
         log(args.quiet, style())
-        log(args.quiet, f"For the file {file} detected language {info.language} with probability {info.language_probability:.03f}")
+        log(args.quiet, f"Detected language \"{info.language}\" for file {title} with probability {info.language_probability:.03f}")
         if os.path.exists(temp_path):
             os.remove(temp_path)
         with open(temp_path, "w", encoding="utf-8") as f:
@@ -143,7 +149,7 @@ def iterate(model, root, file, title, args, punctuation, d):
             item_bar = 0
             list_bar = 0
             if not args.quiet:
-                print("\n" * 5, end="", flush=True)
+                print("\n" * 6, end="", flush=True)
         
             for segment in segments:
                 start = format_time(segment.start)
@@ -156,18 +162,26 @@ def iterate(model, root, file, title, args, punctuation, d):
                     item_prc = (segment_start_counter / d.duration_list[full_path] * 100)
                     list_prc = ((segment_start_counter + d.worked_duration) / d.total_duration * 100)
                     
-                    #print bars
-                    eta = f"{format_time((1 - segment_start_counter / d.duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / d.duration_list[full_path])))}" if segment_start_counter > 0 else "..."
+                    #print progression bars
+                    file_eta = f"{format_time((1 - segment_start_counter / d.duration_list[full_path]) * ((time.time() - time_start) / (segment_start_counter / d.duration_list[full_path])))}" if segment_start_counter > 0 else "..."
+                    list_progress = (segment_start_counter + d.worked_duration) / d.total_duration
+                    list_eta = format_time((1 - list_progress) * ((time.time() - time_start) / list_progress)) if list_progress > 0 else "..."
 
-                    print(f"\033[5A\r\033[K{counter} segments extracted.", end="\n", flush=True)
+                    #segments extracted for file
+                    print(f"\033[6A\r\033[K{counter} segments extracted.", end="\n", flush=True)
+                    #segments per second for file
                     print(f"\033[K{counter / (time.time() - time_start):.2f} segments/sec", end="\n", flush=True)
-                    print(f"\033[KETA: {eta}", end="\n", flush=True)
-                    print(f"\033[KItem: [{'#' * item_bar}{'-' * (bar_size - item_bar)}] {item_prc:.2f}%", end="\n", flush=True)
-                    print(f"\033[KList: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="\n", flush=True)
-
+                    #time spent for file | time left for file 
+                    print(f"\033[KFile elapsed: {(format_time(time.time() - file_time_start)).split(',')[0]} | ETA: {file_eta.split(',')[0]}", end="\n", flush=True)
+                    #item progress bar
+                    print(f"\033[KFile Progress: [{'#' * item_bar}{'-' * (bar_size - item_bar)}] {item_prc:.2f}%", end="\n", flush=True)
+                    #time spent for list | time left for list
+                    print(f"\033[KProcess elapsed: {(format_time(time.time() - list_time_start)).split(',')[0]} | ETA: {list_eta.split(',')[0]}", end="\n", flush=True)
+                    #progression bar for list
+                    print(f"\033[KProcess Progress: [{'#' * list_bar}{'-' * (bar_size - list_bar)}] {list_prc:.2f}%", end="\n", flush=True)
 
                 #write the srt file
-                if segment.text.strip()[-1] not in (".", ",", "!", "?"):
+                if args.extra_punctuation and segment.text.strip()[-1] not in (".", ",", "!", "?"):
                     segment.text = punctuation.restore_punctuation(segment.text)
                 f.write(f"{counter}\n{start} --> {end}\n{segment.text.strip()}\n\n")
                 counter += 1
@@ -175,17 +189,18 @@ def iterate(model, root, file, title, args, punctuation, d):
         if not args.quiet:
             d.add_worked(full_path)
         subs = pysubs2.load(temp_path, format_="srt")
-        print(f"{full_path} completed.")
+        print(f"{title} completed.")
         subs.save(subtitle_title, format_=args.subtitle_format, encoding="utf-8")
-        log(args.quiet, f"Created {subtitle_title}.")
+        log(args.quiet, f"Created {os.path.basename(subtitle_title)}.")
         try:
             os.remove(temp_path)
         except OSError as e:
             print(f"Could not remove temp file {temp_path}: {e}")           
 
     else:
+        d.add_worked(full_path)
         log(args.quiet, style())
-        log(args.quiet, f"{subtitle_title} already exists.")
+        log(args.quiet, f"Subtitle file for {title} already exists. Skipping.")
 
 
 def format_time(time):
@@ -210,7 +225,7 @@ def is_ext_legit(ext):
     
 
 def style():
-    return(f"\n\n{'/\\' * os.get_terminal_size().columns if sys.stdout.isatty() else 80}\n\n")
+    return(f"\n\n{'-' * os.get_terminal_size().columns if sys.stdout.isatty() else 80}\n\n")
 
 
 def get_duration_ms(full_path):
@@ -280,12 +295,13 @@ def parse_args():
     parse.add_argument("--task", "-t", choices=["transcribe", "translate"], default="transcribe", help="task to proceed")
     parse.add_argument("--device", "-d", choices=["cpu", "cuda", "auto"], default="auto", help="device to run the model on")
     parse.add_argument("--compute-type", "-ct", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Cmpute Type", help="the compute type for model to use")
-    parse.add_argument("--cpu-threads", "-c", type=int, default=os.cpu_count(), help="amount of threads for cpu to use")
+    parse.add_argument("--cpu-threads", "-c", type=int, default=int(os.cpu_count()/2), help="amount of threads for cpu to use")
     parse.add_argument("--gpu-index", "-g", default=0, help="index of gpus to use")
     parse.add_argument("--no-vad", "-nv", action="store_false", help="deactivates voice activity detection feature")
     parse.add_argument("--model-path","-p" ,default=None, help="the path to the model (it will overwrite name if both are present)")
     parse.add_argument("--beam-size", "-b", type=int ,default=5, help="beam size")
     parse.add_argument("--subtitle-format", "-s", type=str, default="srt", choices=["srt", "ass", "ssa", "vtt"], help="subtitle format to be translated")
+    parse.add_argument("--extra_punctuation", "-ep", action="store_true", help="supports punctuation using a punctuation model")
 
 
     return parse, parse.parse_args()  

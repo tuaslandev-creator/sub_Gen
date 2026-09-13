@@ -1,0 +1,4 @@
+ctranslate2==4.7.2
+deepmultilingualpunctuation==1.0.1
+faster_whisper==1.2.1
+pysubs2==1.8.1
