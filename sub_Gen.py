@@ -128,7 +128,7 @@ def main():
 def iterate(model, root, file, title, args, punctuation, d, list_time_start):
     full_path = os.path.join(root, file)
     
-    if not(bool(glob.glob(os.path.join(root, title + ".*.subGen." + args.task + "." + args.subtitle_format)))):
+    if not(bool(glob.glob(os.path.join(root, glob.escape(title) + ".*.subGen." + args.task + "." + args.subtitle_format)))):
         file_time_start = time.time()
         #create generator with the whole path + file name + extension
         segments, info = model.transcribe(full_path, beam_size=args.beam_size, vad_filter=args.no_vad, task=args.task, word_timestamps=True)
