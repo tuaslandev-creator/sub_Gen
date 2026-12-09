@@ -36,6 +36,3 @@ GPU, quiet, ASS output with punctuation fix:
 ```
 python sub_generate.py faster_whisper_v3 --device cuda --gpu-index 1 "C:\Immersion\Language Content" "C:\favorite_video.mp4" --quiet --extra-punctuation --subtitle-format ass
 ```
-
-## License
-[MIT]
