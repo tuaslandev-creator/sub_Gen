@@ -1,24 +1,41 @@
 # subGen
-A command line, batch subtitling tool that uses faster whisper to generate subtitle from videos or sound files.
+
+A command-line batch subtitling tool built on [faster-whisper](https://github.com/SYSTRAN/faster-whisper), which runs on CTranslate2. It generates subtitles from video or audio files.
 
 ## Features
-- Exposes CTranslate2 options as flags.
-- Uses pysubs2 to provide subtitles in several formats. 
-- Uses deepmultilingualpunctuation to provide an optional fix to lack of fasterWhisper's punctuation.
-- Recurses every given directory to find videos.
-- Writes in .tmp files and then renames when finished, the leftover .tmp files are overwritten.
+- Exposes CTranslate2 options as command-line flags.
+- Uses pysubs2 to write subtitles in several formats (SRT by default, ASS and others via `--subtitle-format`).
+- Optional punctuation restoration with deepmultilingualpunctuation, since faster-whisper output often lacks punctuation.
+- Recurses through every given directory to find media files.
+- Shows per-file and whole-list progress with an ETA.
+- Writes to `.tmp` files and renames them when finished; leftover `.tmp` files are overwritten.
 
-## Requirements and Install
-- FFmeg must be on path. 
-- Tested on Python 3.x
-- pip install -r requirements.txt
+## Requirements
+- Tested on Python 3.14.5 only.
+- FFmpeg, including `ffprobe`, must be on your PATH.
+- A faster-whisper model, large-v3-turbo by default, is installed from hugging-face unless you point it to your local model using --model-path or -p
+```
+pip install -r requirements.txt
+```
 
 ## Usage
-- python sub_Gen.py [options] [paths]
-- options and paths can be one after another as long as the paths are not cut by an option. aka (some options) (all the paths) (some more options)
-- Use python sub_Gen.py -h or --help for more info.
+```
+python sub_generate.py [options] [paths]
+```
+Options and paths can be mixed, as long as the paths stay together and are not split by an option.
+
+Run `python sub_generate.py --help` for the full flag list.
 
 ## Examples
- - python sub_Gen.py -p "C:\path_to_local_model\faster_whisper_v3" --device cpu --cpu-threads 6  "C:\Immersion\Language Content" "C:\favorite_video.mp4"
- 
- - python sub_Gen.py faster_whisper_v3 --device gpu --gpu-index 1  "C:\Immersion\Language Content" "C:\favorite_video.mp4" --quiet --extra-punctuation --subtitle-format ass
+CPU, local model:
+```
+python sub_generate.py -p "C:\path_to_local_model\faster_whisper_v3" --device cpu --cpu-threads 6 "C:\Immersion\Language Content" "C:\favorite_video.mp4"
+```
+
+GPU, quiet, ASS output with punctuation fix:
+```
+python sub_generate.py faster_whisper_v3 --device cuda --gpu-index 1 "C:\Immersion\Language Content" "C:\favorite_video.mp4" --quiet --extra-punctuation --subtitle-format ass
+```
+
+## License
+[MIT]
