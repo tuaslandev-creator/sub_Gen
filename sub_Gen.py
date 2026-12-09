@@ -286,7 +286,7 @@ def parse_args():
     parse = argparse.ArgumentParser(
         description="sub-Gen",
         formatter_class=Formatter,
-        usage=f"sub-Gen [file/dir paths] [options]",
+        usage=f"sub-Gen [options] [file paths/ directories]",
         epilog=f"available models:\n{MODELS}\n\n\ndevice/computing type compatibility:\nCPU={CPU_COMPUTE_TYPES}\nGPU={GPU_COMPUTE_TYPES}"
     )
     parse.add_argument("files", nargs="+", help="directories or files to process")
@@ -294,14 +294,14 @@ def parse_args():
     parse.add_argument("--model", "-m", choices=MODELS, default="large-v3-turbo",metavar="MODEL" ,help=f"the model to use")
     parse.add_argument("--task", "-t", choices=["transcribe", "translate"], default="transcribe", help="task to proceed")
     parse.add_argument("--device", "-d", choices=["cpu", "cuda", "auto"], default="auto", help="device to run the model on")
-    parse.add_argument("--compute-type", "-ct", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Cmpute Type", help="the compute type for model to use")
+    parse.add_argument("--compute-type", "-ct", choices=GPU_COMPUTE_TYPES + CPU_COMPUTE_TYPES, default="auto", metavar="Copute Type", help="the compute type for model to use")
     parse.add_argument("--cpu-threads", "-c", type=int, default=int(os.cpu_count()/2), help="amount of threads for cpu to use")
     parse.add_argument("--gpu-index", "-g", default=0, help="index of gpus to use")
     parse.add_argument("--no-vad", "-nv", action="store_false", help="deactivates voice activity detection feature")
     parse.add_argument("--model-path","-p" ,default=None, help="the path to the model (it will overwrite name if both are present)")
     parse.add_argument("--beam-size", "-b", type=int ,default=5, help="beam size")
     parse.add_argument("--subtitle-format", "-s", type=str, default="srt", choices=["srt", "ass", "ssa", "vtt"], help="subtitle format to be translated")
-    parse.add_argument("--extra_punctuation", "-ep", action="store_true", help="supports punctuation using a punctuation model")
+    parse.add_argument("--extra-punctuation", "-ep", action="store_true", help="supports punctuation using a punctuation model")
 
 
     return parse, parse.parse_args()  
